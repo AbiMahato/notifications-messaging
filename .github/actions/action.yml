@@ -1,0 +1,82 @@
+name: "Deploy with Docker Compose"
+description: "Deploy an app to a remote server using docker-compose"
+
+inputs:
+  server_host:
+    description: "Remote server host"
+    required: true
+  server_user:
+    description: "Remote server SSH user"
+    required: true
+  server_ssh_key:
+    description: "Remote server SSH private key"
+    required: true
+  ghcr_token:
+    description: "GitHub Container Registry token"
+    required: true
+  repo_name:
+    description: "Lowercase repo name"
+    required: true
+  compose_file:
+    description: "Docker Compose file to deploy"
+    required: true
+  deploy_dir:
+    description: "Remote directory for deployment"
+    required: true
+  deploy_base:
+    description: "Base path on remote server (defaults to home). Example: /root/deployments/techtrishna/hates-global-backend"
+    required: false
+
+runs:
+  using: "composite"
+  steps:
+    - name: Resolve deploy directory path
+      id: resolve-path
+      shell: bash
+      run: |
+        if [ -z "${{ inputs.deploy_base }}" ]; then
+          echo "deploy_dir_path=deploy-${{ inputs.deploy_dir }}" >> $GITHUB_OUTPUT
+        else
+          echo "deploy_dir_path=${{ inputs.deploy_base }}/deploy-${{ inputs.deploy_dir }}" >> $GITHUB_OUTPUT
+        fi
+
+    - name: Prepare deploy folder on remote
+      uses: appleboy/ssh-action@v1.0.3
+      env:
+        DEPLOY_DIR_PATH: "${{ steps.resolve-path.outputs.deploy_dir_path }}"
+      with:
+        host: "${{ inputs.server_host }}"
+        username: "${{ inputs.server_user }}"
+        key: "${{ inputs.server_ssh_key }}"
+        envs: DEPLOY_DIR_PATH
+        script: |
+          mkdir -p "${DEPLOY_DIR_PATH}"
+
+    - name: Copy docker-compose file to remote
+      uses: appleboy/scp-action@v0.1.4
+      with:
+        host: "${{ inputs.server_host }}"
+        username: "${{ inputs.server_user }}"
+        key: "${{ inputs.server_ssh_key }}"
+        source: "${{ inputs.compose_file }}"
+        target: "${{ steps.resolve-path.outputs.deploy_dir_path }}/"
+
+    - name: Deploy to server
+      uses: appleboy/ssh-action@v1.0.3
+      env:
+        GHCR_TOKEN: "${{ inputs.ghcr_token }}"
+        REPO_NAME_LOWER: "${{ inputs.repo_name }}"
+        COMPOSE_FILE: "${{ inputs.compose_file }}"
+        DEPLOY_DIR: "${{ inputs.deploy_dir }}"
+        DEPLOY_DIR_PATH: "${{ steps.resolve-path.outputs.deploy_dir_path }}"
+      with:
+        host: "${{ inputs.server_host }}"
+        username: "${{ inputs.server_user }}"
+        key: "${{ inputs.server_ssh_key }}"
+        envs: GHCR_TOKEN,REPO_NAME_LOWER,COMPOSE_FILE,DEPLOY_DIR,DEPLOY_DIR_PATH
+        script: |
+          cd "${DEPLOY_DIR_PATH}"
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u ${{ github.actor }} --password-stdin
+          docker compose -f ${COMPOSE_FILE} pull
+          docker compose -f ${COMPOSE_FILE} up -d
+          docker image prune -f

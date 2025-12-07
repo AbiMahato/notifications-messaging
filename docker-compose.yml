@@ -1,0 +1,8 @@
+services:
+  app:
+    image: ghcr.io/abimahato/notifications-messaging:latest
+    container_name: notifications-messaging
+    ports:
+      - "8080:8080"
+
+

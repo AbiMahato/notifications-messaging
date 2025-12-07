@@ -1,0 +1,25 @@
+# VCS
+.git
+.gitignore
+
+# IDEs
+.idea
+.vscode
+*.iml
+
+# Build outputs
+build
+out
+target
+.gradle
+
+# Node / misc
+node_modules
+npm-debug.log
+yarn-error.log
+
+# OS files
+.DS_Store
+Thumbs.db
+
+

@@ -1,0 +1,572 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Notification System Test Client</title>
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            max-width: 1200px;
+            margin: 0 auto;
+            padding: 20px;
+            background-color: #f5f5f5;
+        }
+        .container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        .panel {
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1, h2 {
+            color: #333;
+        }
+        input, select, textarea, button {
+            width: 100%;
+            padding: 10px;
+            margin: 5px 0;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        button {
+            background-color: #4CAF50;
+            color: white;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        button:hover {
+            background-color: #45a049;
+        }
+        button.disconnect {
+            background-color: #f44336;
+        }
+        button.disconnect:hover {
+            background-color: #da190b;
+        }
+        .notification {
+            padding: 15px;
+            margin: 10px 0;
+            border-radius: 4px;
+            border-left: 4px solid;
+        }
+        .notification.info { background-color: #e3f2fd; border-color: #2196F3; }
+        .notification.success { background-color: #e8f5e9; border-color: #4CAF50; }
+        .notification.warning { background-color: #fff3e0; border-color: #FF9800; }
+        .notification.error { background-color: #ffebee; border-color: #f44336; }
+        .notification.unread { font-weight: bold; }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .status.connected { background-color: #e8f5e9; color: #2e7d32; }
+        .status.disconnected { background-color: #ffebee; color: #c62828; }
+        #notifications {
+            max-height: 500px;
+            overflow-y: auto;
+        }
+    </style>
+</head>
+<body>
+    <h1>🔔 Notification System Test Client</h1>
+    
+    <div class="container">
+        <!-- Send Notification Panel -->
+        <div class="panel">
+            <h2>Send Notification</h2>
+            <div id="connectionStatus" class="status disconnected">Disconnected</div>
+            <button id="connectBtn" onclick="connect()">Connect WebSocket</button>
+            <button id="disconnectBtn" class="disconnect" onclick="disconnect()" disabled>Disconnect</button>
+            
+            <hr>
+            
+            <label>Logged-in User ID (for viewing notifications):</label>
+            <input type="text" id="userId" placeholder="Enter your user ID (e.g., user123)" value="user123">
+            
+            <label>Title:</label>
+            <input type="text" id="title" placeholder="Notification title" value="New Notification">
+            
+            <label>Message:</label>
+            <textarea id="message" rows="3" placeholder="Notification message">This is a test notification message!</textarea>
+            
+            <label>Type:</label>
+            <select id="type">
+                <option value="INFO">INFO</option>
+                <option value="SUCCESS">SUCCESS</option>
+                <option value="WARNING">WARNING</option>
+                <option value="ERROR">ERROR</option>
+            </select>
+            
+            <label>Target User IDs (comma-separated UUIDs):</label>
+            <input type="text" id="userIds" placeholder="Enter UUID(s) - single or comma-separated (e.g., uuid1 or uuid1, uuid2)">
+            
+            <button onclick="sendNotification()">Send Notification</button>
+            <button onclick="getNotifications()">Get All Notifications</button>
+            <button onclick="getUnreadCount()">Get Unread Count</button>
+            <button onclick="markAllAsRead()">Mark All as Read</button>
+        </div>
+        
+        <!-- Notifications Display Panel -->
+        <div class="panel">
+            <h2>Notifications</h2>
+            <div id="notifications"></div>
+        </div>
+    </div>
+
+    <script>
+        let stompClient = null;
+        const userId = document.getElementById('userId');
+        let pollingInterval = null;
+        let displayedNotificationIds = new Set(); // Track all displayed notification IDs
+        let isWebSocketConnected = false;
+        let currentSubscription = null; // Track current user-specific WebSocket subscription
+        const POLLING_INTERVAL = 5000; // 5 seconds
+        const WEBSOCKET_RECONNECT_DELAY = 3000; // 3 seconds
+        
+        function connect() {
+            const socket = new SockJS('/ws');
+            stompClient = Stomp.over(socket);
+
+
+            
+            // Disable debug logging
+            stompClient.debug = null;
+            
+            stompClient.connect({}, 
+                function(frame) {
+                    console.log('WebSocket Connected: ' + frame);
+                    isWebSocketConnected = true;
+                    updateConnectionStatus(true, 'WebSocket Connected');
+                    
+                    // Stop polling if it was running
+                    stopPolling();
+                    
+                    // Unsubscribe from previous user-specific subscription if exists
+                    if (currentSubscription) {
+                        currentSubscription.unsubscribe();
+                        currentSubscription = null;
+                    }
+                    
+                    // Subscribe to user-specific notifications
+                    const currentUserId = userId.value || 'user123';
+                    currentSubscription = stompClient.subscribe('/topic/notifications/' + currentUserId, function(notification) {
+                        try {
+                            const data = JSON.parse(notification.body);
+                            console.log('Received user-specific notification:', data);
+                            // Only display if not already shown
+                            if (!displayedNotificationIds.has(data.id)) {
+                                displayNotification(data);
+                                displayedNotificationIds.add(data.id);
+                                getUnreadCount();
+                            }
+                        } catch (error) {
+                            console.error('Error parsing WebSocket notification:', error);
+                        }
+                    });
+                    console.log('Subscribed to user-specific notifications: /topic/notifications/' + currentUserId);
+                },
+                function(error) {
+                    console.error('WebSocket connection error:', error);
+                    isWebSocketConnected = false;
+                    updateConnectionStatus(false, 'WebSocket Failed - Using REST Polling');
+                    
+                    // Start REST polling as fallback
+                    startPolling();
+                    
+                    // Attempt to reconnect after delay
+                    setTimeout(function() {
+                        if (!isWebSocketConnected) {
+                            console.log('Attempting to reconnect WebSocket...');
+                            connect();
+                        }
+                    }, WEBSOCKET_RECONNECT_DELAY);
+                }
+            );
+            
+            // Monitor connection health
+            socket.onclose = function() {
+                console.log('WebSocket closed');
+                isWebSocketConnected = false;
+                updateConnectionStatus(false, 'WebSocket Closed - Using REST Polling');
+                startPolling();
+                
+                // Attempt reconnection
+                setTimeout(function() {
+                    if (!isWebSocketConnected) {
+                        console.log('Attempting to reconnect WebSocket...');
+                        connect();
+                    }
+                }, WEBSOCKET_RECONNECT_DELAY);
+            };
+            
+            socket.onerror = function(error) {
+                console.error('WebSocket error:', error);
+                isWebSocketConnected = false;
+                updateConnectionStatus(false, 'WebSocket Error - Using REST Polling');
+                startPolling();
+            };
+        }
+        
+        function disconnect() {
+            if (stompClient !== null) {
+                // Unsubscribe from user-specific subscription
+                if (currentSubscription) {
+                    currentSubscription.unsubscribe();
+                    currentSubscription = null;
+                    console.log('Unsubscribed from user-specific notifications');
+                }
+                stompClient.disconnect();
+            }
+            isWebSocketConnected = false;
+            updateConnectionStatus(false, 'Disconnected - Using REST Polling');
+            console.log("Disconnected - Starting polling fallback");
+            
+            // Start polling when manually disconnected
+            startPolling();
+        }
+        
+        function startPolling() {
+            // Stop existing polling if any
+            stopPolling();
+            
+            console.log(`[Polling] Starting REST polling fallback (interval: ${POLLING_INTERVAL/1000}s)...`);
+            
+            // Initial load to sync displayed IDs
+            getNotifications();
+            
+            // Set up polling interval
+            pollingInterval = setInterval(function() {
+                if (!isWebSocketConnected) {
+                    checkForNewNotifications();
+                } else {
+                    // WebSocket reconnected, stop polling
+                    console.log('[Polling] WebSocket reconnected, stopping polling');
+                    stopPolling();
+                }
+            }, POLLING_INTERVAL);
+            
+            console.log(`[Polling] Polling started - will check every ${POLLING_INTERVAL/1000} seconds`);
+        }
+        
+        function stopPolling() {
+            if (pollingInterval !== null) {
+                clearInterval(pollingInterval);
+                pollingInterval = null;
+                console.log('Stopped REST polling');
+            }
+        }
+        
+        function checkForNewNotifications() {
+            const currentUserId = userId.value || 'user123';
+            console.log(`[Polling] Checking for new notifications for user: ${currentUserId}`);
+            
+            fetch(`/api/notifications/user/${currentUserId}`)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('Failed to fetch notifications');
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    // Check for new notifications (compare all, not just first)
+                    if (data && Array.isArray(data)) {
+                        console.log(`[Polling] Received ${data.length} notifications from server`);
+                        let newNotificationsFound = false;
+                        let newCount = 0;
+                        
+                        data.forEach(notification => {
+                            if (!displayedNotificationIds.has(notification.id)) {
+                                console.log(`[Polling] NEW notification detected: ID=${notification.id}, Title=${notification.title}`);
+                                displayNotification(notification);
+                                displayedNotificationIds.add(notification.id);
+                                newNotificationsFound = true;
+                                newCount++;
+                            }
+                        });
+                        
+                        if (newNotificationsFound) {
+                            console.log(`[Polling] Displayed ${newCount} new notification(s)`);
+                            getUnreadCount();
+                        } else {
+                            console.log(`[Polling] No new notifications found (all ${data.length} already displayed)`);
+                        }
+                    } else {
+                        console.warn('[Polling] Invalid data received:', data);
+                    }
+                })
+                .catch(error => {
+                    console.error('[Polling] Error polling notifications:', error);
+                });
+        }
+        
+        function updateConnectionStatus(connected, message) {
+            const status = document.getElementById('connectionStatus');
+            const connectBtn = document.getElementById('connectBtn');
+            const disconnectBtn = document.getElementById('disconnectBtn');
+            
+            if (connected) {
+                status.textContent = message || 'Connected';
+                status.className = 'status connected';
+                connectBtn.disabled = true;
+                disconnectBtn.disabled = false;
+            } else {
+                status.textContent = message || 'Disconnected';
+                status.className = 'status disconnected';
+                connectBtn.disabled = false;
+                disconnectBtn.disabled = true;
+            }
+        }
+        
+        function sendNotification() {
+            const title = document.getElementById('title').value;
+            const message = document.getElementById('message').value;
+            const type = document.getElementById('type').value;
+            
+            // Validate input
+            if (!title || !message) {
+                alert('Please fill in both title and message');
+                return;
+            }
+            
+            // Get userIds from input field (comma-separated)
+            const userIdsInput = document.getElementById('userIds').value;
+            if (!userIdsInput) {
+                alert('Please enter at least one user ID (UUID)');
+                return;
+            }
+            
+            // Parse comma-separated UUIDs into list
+            const userIdsList = userIdsInput.split(',').map(id => id.trim()).filter(id => id.length > 0);
+            
+            if (userIdsList.length === 0) {
+                alert('Please enter at least one valid user ID (UUID)');
+                return;
+            }
+            
+            // Build notification data
+            const notificationData = {
+                userIds: userIdsList,
+                title: title,
+                message: message,
+                type: type
+            };
+            
+            fetch('/api/notifications', {
+                method: 'POST',
+                headers: {
+                    'Content-Type': 'application/json',
+                },
+                body: JSON.stringify(notificationData)
+            })
+            .then(response => {
+                if (!response.ok) {
+                    // Try to get error message from response
+                    return response.text().then(text => {
+                        let errorMessage = 'Failed to send notification';
+                        try {
+                            const errorJson = JSON.parse(text);
+                            errorMessage = errorJson.message || errorJson.error || text;
+                        } catch (e) {
+                            errorMessage = text || `HTTP ${response.status}: ${response.statusText}`;
+                        }
+                        throw new Error(errorMessage);
+                    });
+                }
+                return response.json();
+            })
+            .then(data => {
+                console.log('Notification sent:', data);
+                if (userIdsList.length === 1) {
+                    console.log(`Notification sent to single user: ${userIdsList[0]}`);
+                } else {
+                    console.log(`Notification sent to ${userIdsList.length} users!`);
+                }
+                getNotifications();
+            })
+            .catch(error => {
+                console.error('Error sending notification:', error);
+                alert('Error: ' + error.message);
+            });
+        }
+        
+        function getNotifications() {
+            const currentUserId = userId.value || 'user123';
+            fetch(`/api/notifications/user/${currentUserId}`)
+                .then(response => {
+                    if (!response.ok) {
+                        throw new Error('Failed to fetch notifications');
+                    }
+                    return response.json();
+                })
+                .then(data => {
+                    if (data && Array.isArray(data)) {
+                        displayNotifications(data);
+                        // Update displayed IDs set
+                        displayedNotificationIds.clear();
+                        data.forEach(notification => {
+                            displayedNotificationIds.add(notification.id);
+                        });
+                        console.log(`Loaded ${data.length} notifications for user ${currentUserId}`);
+                    } else {
+                        console.warn('Invalid data received:', data);
+                    }
+                })
+                .catch(error => {
+                    console.error('Error fetching notifications:', error);
+                    alert('Failed to load notifications. Please try again.');
+                });
+        }
+        
+        function getUnreadCount() {
+            const currentUserId = userId.value || 'user123';
+            fetch(`/api/notifications/user/${currentUserId}/unread-count`)
+                .then(response => response.json())
+                .then(data => {
+                    console.log('Unread count:', data.unreadCount);
+                })
+                .catch(error => console.error('Error:', error));
+        }
+        
+        function markAllAsRead() {
+            const currentUserId = userId.value || 'user123';
+            fetch(`/api/notifications/user/${currentUserId}/read-all`, {
+                method: 'PUT'
+            })
+                .then(response => response.json())
+                .then(data => {
+                    console.log('All marked as read:', data);
+                    getNotifications();
+                })
+                .catch(error => console.error('Error:', error));
+        }
+        
+        function displayNotification(notification) {
+            if (!notification || !notification.id) {
+                console.error('Invalid notification data:', notification);
+                return;
+            }
+            
+            const notificationsDiv = document.getElementById('notifications');
+            
+            // Check if notification already exists in DOM
+            const existingNotification = document.getElementById('notification-' + notification.id);
+            if (existingNotification) {
+                // Update existing notification
+                existingNotification.className = `notification ${notification.type.toLowerCase()} ${!notification.read ? 'unread' : ''}`;
+                existingNotification.innerHTML = `
+                    <strong>${notification.title}</strong>
+                    <p>${notification.message}</p>
+                    <small>Type: ${notification.type} | ${formatDate(notification.createdAt)}</small>
+                    ${!notification.read ? '<button onclick="markAsRead(' + notification.id + ')">Mark as Read</button>' : ''}
+                `;
+                return;
+            }
+            
+            // Create new notification element
+            const notificationDiv = document.createElement('div');
+            notificationDiv.id = 'notification-' + notification.id;
+            notificationDiv.className = `notification ${notification.type.toLowerCase()} ${!notification.read ? 'unread' : ''}`;
+            notificationDiv.innerHTML = `
+                <strong>${notification.title}</strong>
+                <p>${notification.message}</p>
+                <small>Type: ${notification.type} | ${formatDate(notification.createdAt)}</small>
+                ${!notification.read ? '<button onclick="markAsRead(' + notification.id + ')">Mark as Read</button>' : ''}
+            `;
+            notificationsDiv.insertBefore(notificationDiv, notificationsDiv.firstChild);
+        }
+        
+        function formatDate(dateString) {
+            if (!dateString) return 'N/A';
+            try {
+                const date = new Date(dateString);
+                return date.toLocaleString();
+            } catch (error) {
+                return dateString;
+            }
+        }
+        
+        function displayNotifications(notifications) {
+            if (!notifications || !Array.isArray(notifications)) {
+                console.error('Invalid notifications data:', notifications);
+                return;
+            }
+            
+            const notificationsDiv = document.getElementById('notifications');
+            notificationsDiv.innerHTML = '';
+            
+            if (notifications.length === 0) {
+                notificationsDiv.innerHTML = '<p style="text-align: center; color: #999;">No notifications found</p>';
+                return;
+            }
+            
+            // Display all notifications in order (newest first - already sorted by server)
+            // Append each notification to maintain order (newest at top, oldest at bottom)
+            notifications.forEach(notification => {
+                if (notification && notification.id) {
+                    // Create notification element
+                    const notificationDiv = document.createElement('div');
+                    notificationDiv.id = 'notification-' + notification.id;
+                    notificationDiv.className = `notification ${notification.type.toLowerCase()} ${!notification.read ? 'unread' : ''}`;
+                    notificationDiv.innerHTML = `
+                        <strong>${notification.title}</strong>
+                        <p>${notification.message}</p>
+                        <small>Type: ${notification.type} | ${formatDate(notification.createdAt)}</small>
+                        ${!notification.read ? '<button onclick="markAsRead(' + notification.id + ')">Mark as Read</button>' : ''}
+                    `;
+                    // Append to maintain order (newest first)
+                    notificationsDiv.appendChild(notificationDiv);
+                }
+            });
+        }
+        
+        function markAsRead(notificationId) {
+            fetch(`/api/notifications/${notificationId}/read`, {
+                method: 'PUT'
+            })
+                .then(response => response.json())
+                .then(data => {
+                    console.log('Marked as read:', data);
+                    getNotifications();
+                })
+                .catch(error => console.error('Error:', error));
+        }
+        
+        // Handle userId change - resubscribe to WebSocket
+        userId.addEventListener('change', function() {
+            if (isWebSocketConnected && stompClient) {
+                console.log('User ID changed, reconnecting WebSocket...');
+                disconnect();
+                setTimeout(function() {
+                    connect();
+                    getNotifications(); // Reload notifications for new user
+                }, 500);
+            } else {
+                getNotifications(); // Just reload notifications
+            }
+        });
+        
+        // Auto-connect on page load
+        window.onload = function() {
+            // Initial load via REST API (as per architecture)
+            getNotifications();
+            
+            // Then attempt WebSocket connection
+            connect();
+        };
+        
+        // Cleanup on page unload
+        window.onbeforeunload = function() {
+            disconnect();
+        };
+    </script>
+</body>
+</html>
+

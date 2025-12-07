@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8"/>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+    <title>Messaging Client</title>
+    <script src="https://cdn.jsdelivr.net/npm/sockjs-client@1/dist/sockjs.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/stompjs@2.3.3/lib/stomp.min.js"></script>
+    <style>
+        body {
+            margin: 0;
+            font-family: Arial, sans-serif;
+            background: #0f172a;
+            color: #e2e8f0;
+        }
+
+        .container {
+            display: flex;
+            height: 100vh;
+        }
+
+        .panel {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            border-left: 1px solid #334155;
+        }
+
+        .panel:first-child {
+            border-left: none;
+        }
+
+        header {
+            padding: 12px 16px;
+            border-bottom: 1px solid #334155;
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        header input {
+            padding: 8px 10px;
+            border-radius: 6px;
+            border: 1px solid #475569;
+            background: #0b1220;
+            color: #e2e8f0;
+            width: 180px;
+        }
+
+        header button {
+            padding: 8px 12px;
+            border-radius: 6px;
+            border: 1px solid #475569;
+            background: #1e293b;
+            color: #e2e8f0;
+            cursor: pointer;
+        }
+
+        header button:hover {
+            background: #334155;
+        }
+
+        .messages {
+            flex: 1;
+            overflow-y: auto;
+            padding: 16px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+
+        .msg {
+            padding: 10px 12px;
+            border-radius: 10px;
+            max-width: 70%;
+        }
+
+        .me {
+            align-self: flex-end;
+            background: #2563eb;
+            color: white;
+        }
+
+        .them {
+            align-self: flex-start;
+            background: #111827;
+            border: 1px solid #1f2937;
+        }
+
+        .compose {
+            display: flex;
+            gap: 8px;
+            padding: 12px 16px;
+            border-top: 1px solid #334155;
+        }
+
+        .compose input {
+            flex: 1;
+            padding: 10px 12px;
+            border-radius: 8px;
+            border: 1px solid #475569;
+            background: #0b1220;
+            color: #e2e8f0;
+        }
+
+        .compose button {
+            padding: 10px 14px;
+            border-radius: 8px;
+            border: 1px solid #475569;
+            background: #1e293b;
+            color: #e2e8f0;
+            cursor: pointer;
+        }
+
+        .compose button:hover {
+            background: #334155;
+        }
+
+        .typing {
+            height: 20px;
+            font-size: 12px;
+            color: #94a3b8;
+            padding: 0 16px;
+        }
+
+        .row {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+        }
+
+        .label {
+            min-width: 70px;
+            font-size: 12px;
+            color: #94a3b8;
+        }
+    </style>
+</head>
+<body>
+<div class="container">
+    <div class="panel" id="panel">
+        <header>
+            <div class="row">
+                <div class="label">User</div>
+                <input id="user" placeholder="your user id"/></div>
+            <div class="row">
+                <div class="label">Peer</div>
+                <input id="peer" placeholder="receiver id"/></div>
+            <div class="row" style="margin-left:auto;font-size:12px;color:#94a3b8">WS: <span id="status">connecting</span></div>
+        </header>
+        <div class="typing" id="typing"></div>
+        <div class="messages" id="messages"></div>
+        <div class="compose">
+            <input id="input" placeholder="Type a message..."/>
+            <button onclick="MessageClient.sendChatMessage()">Send</button>
+        </div>
+    </div>
+</div>
+
+<script src="/js/message-client.js"></script>
+<script>
+    document.addEventListener('DOMContentLoaded', function () {
+        window.MessageClient.initClient();
+    });
+</script>
+</body>
+</html>
+
+

@@ -1,0 +1,64 @@
+name: CI/CD - Build, Scan, Push & Deploy
+
+on:
+  push:
+    branches:
+      - sandbox
+      - main
+
+permissions:
+  contents: write
+
+jobs:
+  docker:
+    runs-on: ubuntu-latest
+    outputs:
+      repo_name_lower: ${{ steps.set-repo.outputs.repo_name_lower }}
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set lowercase repo variables
+        id: set-repo
+        run: |
+          repo=$(echo $GITHUB_REPOSITORY | tr '[:upper:]' '[:lower:]')
+          echo "repo_name_lower=$repo" >> $GITHUB_OUTPUT
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GHCR_TOKEN }}
+
+      - name: Build and Push Docker Image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ./Dockerfile
+          push: true
+          tags: ghcr.io/abimahato/notifications-messaging:latest
+  #          build-args: |
+  #            ENV=${{ matrix.env }}
+
+  deploy-sandbox:
+    needs: docker
+    runs-on: ubuntu-latest
+    environment: sandbox
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy to Sandbox
+        uses: ./.github/actions
+        with:
+          server_host: ${{ secrets.SERVER_HOST }}
+          server_user: ${{ secrets.SERVER_USER }}
+          server_ssh_key: ${{ secrets.SERVER_SSH_KEY }}
+          ghcr_token: ${{ secrets.GHCR_TOKEN }}
+          repo_name: ${{ needs.docker.outputs.repo_name_lower }}
+          compose_file: docker-compose.yml
+          deploy_base: /root/deployments/techtrishna/hates-global-test-abi
+          deploy_dir: sandbox
