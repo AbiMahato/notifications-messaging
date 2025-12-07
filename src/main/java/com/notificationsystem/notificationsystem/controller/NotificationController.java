@@ -35,11 +35,6 @@ public class NotificationController {
         long count = notificationService.getUnreadCount(userId);
         return ResponseEntity.ok(Map.of("unreadCount", count));
     }
-    @GetMapping
-    public String get() {
-       return "Hellow World!!!";
-    }
-
 
     @PutMapping("/{id}/read")
     public ResponseEntity<NotificationResponse> markAsRead(@PathVariable Long id) {
